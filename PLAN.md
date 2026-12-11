@@ -1,0 +1,224 @@
+# Block Site Extension: Build Plan (v1)
+
+## What v1 does
+
+- A logged-in user adds a website from the **extension popup** or the **web dashboard**.
+- Chrome blocks that site and sends the user to a "blocked" page.
+- Removing a site needs a **lock password**. The user sets it, it's separate from the account password, and the **server** checks it.
+- Not in v1: focus mode, timers, schedules, stats. Those come in v2.
+
+## Main decisions
+
+| Decision | Choice | Why |
+|---|---|---|
+| Where the list lives | Postgres on the server. The extension keeps a copy in `chrome.storage.local` | Lets the dashboard and the extension edit the same list |
+| How sites are blocked | DNR dynamic rules with a `redirect` to the extension's own `blocked.html` | Modern MV3 approach; works offline and when logged out |
+| Extension auth | The extension gets **its own session** (a separate refresh token row), handed over by the dashboard | Sharing the web cookie would collide with refresh-token rotation and trigger the theft check |
+| Who calls the API in the extension | **Only the background service worker**. The popup and blocked page send it messages | One refresh at a time; avoids the rotation race inside the extension too |
+| Lock password check | On the server, bcrypt, rate-limited per user | Checking only in the UI is easy to get around |
+| Domain cleanup | The server is the authority; clients only do quick checks | Never trust input from the client |
+| Extension tooling | WXT (React + TS, Vite underneath) | Multiple entry points, generated manifest, hot reload |
+
+## Repo layout
+
+```
+04-Block-site-extension/
+├── backend/        ← from Auth-PERN-TS-Starter (Express + Drizzle + Postgres)
+├── frontend/       ← from Auth-PERN-TS-Starter, becomes the dashboard
+├── extension/      ← new, WXT + React + TS
+└── PLAN.md
+```
+
+**Getting the starter into this folder** (`git clone url .` fails because PLAN.md is already here):
+
+```
+git init
+git remote add starter https://github.com/Deepanshuyadav05/Auth-PERN-TS-Starter.git
+git pull starter main
+git remote remove starter        # optional: unlink from the starter repo
+```
+
+---
+
+## Phase 0: Setup (≈1 day)
+
+- [ ] Pull the starter in (commands above). Get the backend and frontend running locally against Docker Postgres.
+- [ ] Create the extension: `npx wxt@latest init extension` and choose the React template.
+- [ ] Fix the extension ID: generate a key and put `key` in the manifest through `wxt.config.ts`. The dashboard needs a fixed `EXTENSION_ID` to send it messages.
+- [ ] Load the extension in Chrome with `npm run dev` inside `extension/`.
+
+**Done when:** all three apps run, and the extension popup shows "Hello" with a fixed ID.
+
+---
+
+## Phase 1: Extension only, local blocking (≈4–6 days)
+
+Goal: build the hard Chrome part with **no backend at all**. The list lives in `chrome.storage.local`.
+
+### 1.1 Domain cleanup (`extension/lib/domain.ts`)
+- [ ] `normalizeDomain(input: string): string | null`
+  - Add `https://` if there's no scheme, run it through `new URL()`, keep only `hostname`
+  - Lowercase it, remove a leading `www.` and a trailing `.`
+  - Reject: an empty result, no dot (except `localhost`, which you reject anyway), `chrome://`, `chrome-extension://`, `file://`, and your own dashboard and API domains
+- [ ] Unit-test it with vitest. For example `https://www.YouTube.com/watch?v=x` → `youtube.com`, `m.facebook.com` → `m.facebook.com`, `chrome://settings` → `null`.
+
+### 1.2 DNR layer (`extension/lib/blocker.ts`), the part that stays the same in later phases
+- [ ] `applyBlocklist(domains: string[])`: replace every rule in one `updateDynamicRules` call:
+  ```ts
+  const old = await chrome.declarativeNetRequest.getDynamicRules()
+  await chrome.declarativeNetRequest.updateDynamicRules({
+    removeRuleIds: old.map(r => r.id),
+    addRules: domains.map((d, i) => ({
+      id: i + 1,
+      priority: 1,
+      action: { type: "redirect", redirect: { extensionPath: "/blocked.html" } },
+      condition: { requestDomains: [d], resourceTypes: ["main_frame"] },
+    })),
+  })
+  ```
+  Rebuilding everything each time means you never have to map database UUIDs to rule IDs.
+- [ ] After adding a site, reload open tabs that are on it (`chrome.tabs.query` and match the hostname).
+
+### 1.3 Manifest (in `wxt.config.ts`)
+- [ ] `permissions`: `declarativeNetRequest`, `storage`, `alarms`, `tabs`
+- [ ] `host_permissions`: `<all_urls>` (a **redirect** rule needs host access to the site being redirected) plus your API origin
+- [ ] `web_accessible_resources`: `blocked.html` for `<all_urls>`
+
+### 1.4 Background + messaging (`entrypoints/background.ts`)
+- [ ] Typed messages in `extension/lib/messages.ts`: `GET_STATE`, `ADD_SITE {input}`, `DELETE_SITE {domain, lockPassword}`, `SET_LOCK {password}`
+- [ ] The background owns the list, runs `normalizeDomain`, saves, then calls `applyBlocklist`
+- [ ] On `runtime.onInstalled` and `runtime.onStartup`, rebuild the rules from storage (keeps them in step)
+- [ ] Temporary lock password: hash it with PBKDF2 using Web Crypto and store it locally. **This is replaced by the server version in phase 4.**
+
+### 1.5 UI
+- [ ] **Popup:** a "Block this site" button filled in from the active tab's hostname, a manual input, the list, and a delete button that opens a lock password prompt
+- [ ] **Blocked page** (`entrypoints/blocked/`): a calm message and a link to the dashboard
+
+**Done when:** you add `youtube.com` and it redirects (including `m.youtube.com`), the block survives a browser restart, deleting needs the lock password, and a wrong password is refused.
+
+---
+
+## Phase 2: Backend, sites and lock password (≈4–5 days)
+
+Everything goes in your existing Express structure (`modules/<name>/routes|controllers|services|validations`).
+
+### 2.1 Schema (`backend/src/db/schema.ts`)
+- [ ] `userTable` + `lockPasswordHash: varchar("lock_password_hash", {length: 64})`, nullable
+- [ ] New table:
+  ```ts
+  export const blockedSiteTable = pgTable("blocked_sites", {
+    id: uuid().primaryKey().defaultRandom(),
+    userId: uuid("user_id").notNull().references(() => userTable.id, { onDelete: "cascade" }),
+    domain: varchar("domain", { length: 253 }).notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+  }, (t) => [unique().on(t.userId, t.domain)])
+  ```
+- [ ] `npm run db:generate` then `npm run db:migrate`
+
+### 2.2 Sites module (`modules/sites/`), every route behind `requireAuth`
+| Method | Route | Body | Notes |
+|---|---|---|---|
+| GET | `/api/sites` | — | the user's list, newest first |
+| POST | `/api/sites` | `{ url }` | normalize on the server (copy `normalizeDomain`); return 409 for a duplicate, 400 for an invalid domain |
+| DELETE | `/api/sites/:id` | `{ lockPassword }` | 403 if no lock is set, 401 for a wrong password; delete only `WHERE id AND user_id` |
+
+### 2.3 Lock module (`modules/lock/`), behind `requireAuth`
+| Method | Route | Body | Notes |
+|---|---|---|---|
+| GET | `/api/lock` | — | `{ isSet: boolean }` |
+| POST | `/api/lock` | `{ password }` | only if not already set; bcrypt with your `hashPassword` |
+| PATCH | `/api/lock` | `{ currentPassword, newPassword }` | change it |
+
+- [ ] `lockLimiter`: 5 failed checks per 15 minutes, **keyed by `req.userId`** (not IP), with `skipSuccessfulRequests: true`
+- [ ] Stretch goal, "forgot lock password": add `lock_reset` to the `user_token_type` enum and send a reset link by email using the forgot-password code you already have
+
+### 2.4 Fix the refresh race in the starter
+- [ ] In `refreshTokenService`, make the revoke conditional and check the result:
+  `UPDATE refresh_tokens SET revoked_at = now() WHERE id = ? AND revoked_at IS NULL RETURNING id`. If it returns no rows, treat it as reuse.
+
+**Done when:** you can run every endpoint from Postman or curl, and a wrong lock password gets rate-limited.
+
+---
+
+## Phase 3: Dashboard (≈3–4 days)
+
+In `frontend/`, reusing your axios `api` client, Zustand store and protected routes.
+
+- [ ] `api/sites-api.ts` and `api/lock-api.ts`
+- [ ] **Dashboard page:** an add form, the blocked list, and a delete button that opens a modal asking for the lock password
+- [ ] **Lock setup:** if `isSet` is false, ask the user to set it before they can delete anything; plus a page to change it
+- [ ] Handle errors: duplicate, invalid domain, wrong password, rate-limited
+- [ ] TanStack Query (optional) for fetching data and updating it after changes
+
+**Done when:** you can manage the full list from the browser.
+
+---
+
+## Phase 4: Connect the extension and sync (≈4–6 days, the hardest phase)
+
+### 4.1 Backend: extension session endpoints (`modules/auth/`)
+| Method | Route | Auth | Does |
+|---|---|---|---|
+| POST | `/api/auth/extension/session` | `requireAuth` | inserts a new refresh token row and returns `{ refreshToken }` **in the body** |
+| POST | `/api/auth/extension/refresh` | body `{ refreshToken }` | calls the existing `refreshTokenService` and returns both tokens in the body |
+| POST | `/api/auth/extension/logout` | body `{ refreshToken }` | calls the existing `logoutService` |
+
+### 4.2 Dashboard: "Connect extension" page (`/connect-extension`)
+- [ ] `VITE_EXTENSION_ID` in `.env`
+- [ ] Ping the extension: `chrome.runtime.sendMessage(ID, {type:"PING"})`. If there's no response, show "Install the extension".
+- [ ] When the user clicks "Connect", call `/auth/extension/session`, then `sendMessage(ID, {type:"AUTH_CONNECT", refreshToken})`
+- [ ] After every add or delete on the dashboard, send `sendMessage(ID, {type:"SITES_CHANGED"})` so the extension syncs right away
+
+### 4.3 Extension: auth + API client (`extension/lib/api.ts`), runs only in the background
+- [ ] Manifest: `externally_connectable: { matches: ["http://localhost:5173/*", "https://<your-dashboard>/*"] }`
+- [ ] `runtime.onMessageExternal`: **check `sender.origin`** against the dashboard origin before trusting anything
+- [ ] Storage: refresh token in `chrome.storage.local`, access token in `chrome.storage.session`
+- [ ] `apiFetch()`: adds the Bearer token; on a 401 it refreshes once and retries. A single shared `refreshPromise` makes sure only one refresh runs at a time. If the refresh fails, clear the tokens and switch to "not connected".
+
+### 4.4 Sync (`extension/lib/sync.ts`)
+- [ ] `sync()`: `GET /api/sites` → save to `chrome.storage.local` → `applyBlocklist(domains)`
+- [ ] When it runs: on connect, `onStartup`, `onInstalled`, `chrome.alarms` every 10 minutes, when the popup opens, on `SITES_CHANGED`, and after every change made in the extension
+- [ ] Adding or deleting from the popup now goes through the API. Delete sends the `lockPassword` to the server, and the local PBKDF2 lock from phase 1 is removed.
+- [ ] If the API can't be reached, keep the last saved list. **Blocking never depends on the network.**
+
+### 4.5 Popup states
+- [ ] `loading` → `not connected` ("Connect" opens the dashboard's `/connect-extension`) → `connected` (list, add, delete, "last synced at", logout)
+
+**Done when:** a site added on the dashboard is blocked within seconds, a site added in the popup appears on the dashboard, the session survives a browser restart, logging out in the extension doesn't log out the website, and a wrong lock password is refused by the server.
+
+---
+
+## Phase 5: Polish, deploy, publish (≈3–5 days, plus store review)
+
+- [ ] Edge cases: blocking a site the user currently has open, a list with zero sites, very long domain names, internationalized domains (`new URL` converts them to punycode), double-clicking Add
+- [ ] Incognito: explain on the blocked page and in the popup that the user has to allow the extension in incognito
+- [ ] Deploy: Postgres on Neon or Supabase, backend on Render or Railway, dashboard on Vercel. Set `CLIENT_URL`, the production cookie settings (already `sameSite: none` + `secure`), and the extension ID in production `.env`
+- [ ] Replace localhost in `host_permissions` and `externally_connectable` with production URLs (use WXT's mode-based config)
+- [ ] Chrome Web Store: $5 developer account, **privacy policy page** (you store email addresses and browsing domains), a justification for each permission (`<all_urls>` will get a closer look, so explain the redirect), screenshots and icons. Review takes from a few days to a couple of weeks.
+
+---
+
+## Timeline
+
+| Phase | Part-time (3–4 h/day) |
+|---|---|
+| 0 Setup | 1 day |
+| 1 Extension, local | 4–6 days |
+| 2 Backend | 4–5 days |
+| 3 Dashboard | 3–4 days |
+| 4 Connect + sync | 4–6 days |
+| 5 Polish + publish | 3–5 days |
+| **Total** | **≈ 3–4 weeks** (+ store review) |
+
+## Testing checklist (do it by hand before each phase is marked done)
+
+- [ ] `youtube.com` blocked → `www.`, `m.`, `music.` subdomains also redirect
+- [ ] Blocking still works after a browser restart and with Wi-Fi off
+- [ ] Wrong lock password ×6 → rate-limited
+- [ ] Two dashboard tabs plus the extension open for 20+ minutes → nobody gets logged out unexpectedly
+- [ ] User A can't delete user B's site (try a DELETE with B's site ID)
+- [ ] Dashboard and API domains can't be blocked
+
+## v2 ideas (not now)
+
+Focus mode, schedules and timers (`chrome.alarms` plus rules that turn on at certain times), a cooldown before a delete takes effect, visit attempt stats, category blocklists, Firefox build (WXT supports it).
