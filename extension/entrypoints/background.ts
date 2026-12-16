@@ -3,41 +3,61 @@ import { browser } from 'wxt/browser';
 import { applyBlocklist, BLOCKED_PAGE, isBlockedUrl, reloadBlockedTabs } from '@/lib/blocker';
 import type { BlockTarget } from '@/lib/domain';
 import { blocklistItem } from '@/lib/storage';
+import type {Message, Result} from "@/lib/messages.ts";
+import {addSite, deleteSite, getBlocklist} from "@/lib/blockerList.ts";
 
-// TEMPORARY (phase 1.2 only): a hard-coded list so we can test blocking before the popup exists.
-// Phase 1.4 removes this, and the list then comes from what the user adds in the popup.
-const TEST_BLOCKLIST: BlockTarget[] = [
-  { domain: 'x.com/', path: '' },        // whole site: tests the DNR redirect
-  { domain: 'youtube.com', path: '/shorts' }, // one section: tests the path rule and in-page navigation
-];
+// Routes one message to the right function. Kept outside the listener so the listener stays
+// short, and so it can return a Promise (the listener itself must return `true`, see below).
+async function handleMessage(message: Message): Promise<Result<unknown>> {
+    switch (message.type) {
+        case 'GET_BLOCKLIST':
+            return getBlocklist();
+        case 'ADD_SITE':
+            return addSite(message.input);      // TypeScript knows `input` exists in this case
+        case 'DELETE_SITE':
+            return deleteSite(message.target);  // ...and `target` exists in this one
+        default: {
+            // Exhaustiveness check: if every type is handled above, `message` is `never` here.
+            // Add a new message type without a case, and this line becomes a compile error.
+            const unhandled: never = message;
+            // Runtime safety too: a message with an unknown type (e.g. typed in the console) ends up here.
+            return { ok: false, error: `Unknown message: ${JSON.stringify(unhandled)}` };
+        }
+    }
+}
 
-// defineBackground is WXT's wrapper for the service worker. It's auto-imported, so no import line.
-// IMPORTANT: everything inside runs synchronously when the worker starts.
-// All listeners are registered here at the top level, never after an `await`, so when Chrome
-// wakes the worker for an event, the listener already exists to receive it.
 export default defineBackground(() => {
+    // Installed, updated or reloaded in dev: rebuild rules from whatever is saved.
+    // The test list is gone. The list now only changes through ADD_SITE / DELETE_SITE.
+    browser.runtime.onInstalled.addListener(async () => {
+        await applyBlocklist(await blocklistItem.getValue());
+    });
 
-  // Fires when the extension is installed, updated, or reloaded during development.
-  browser.runtime.onInstalled.addListener(async () => {
-    // TEMPORARY: save the test list (phase 1.4 removes this line).
-    await blocklistItem.setValue(TEST_BLOCKLIST);
+    // Browser started: same safety net as before.
+    browser.runtime.onStartup.addListener(async () => {
+        await applyBlocklist(await blocklistItem.getValue());
+    });
 
-    // Read it back from storage, the single source of truth, and turn it into DNR rules.
-    const targets = await blocklistItem.getValue();
-    await applyBlocklist(targets);
+    // Messages from the popup (and any other page of this extension).
+    // Web pages can't reach this listener: they'd need onMessageExternal (phase 4).
+    browser.runtime.onMessage.addListener((message: Message, _sender, sendResponse) => {
+        // Start the async work. Don't await it here, because the listener must return right away.
+        handleMessage(message)
+            // Success or an expected failure ({ ok: false }): send it back as it is.
+            .then(sendResponse)
+            // Unexpected crash (e.g. Chrome rejected the rules): log the details for us,
+            // and send the user a safe, general message.
+            .catch((error) => {
+                console.error('[BlockSite] message failed:', message, error);
+                sendResponse({ ok: false, error: 'Something went wrong. Please try again.' });
+            });
 
-    // Tabs already open on newly blocked sites get reloaded into the blocked page.
-    await reloadBlockedTabs(targets);
-  });
+        // Keep the channel open: the reply comes later, from .then / .catch above.
+        // Without this, the popup gets "The message port closed before a response was received."
+        return true;
+    });
 
-  // Fires when the browser starts. Dynamic rules already persist, so this is a safety net:
-  // if storage and rules ever disagree, storage wins.
-  // No tab reload here: restored tabs load fresh, so DNR handles them.
-  browser.runtime.onStartup.addListener(async () => {
-    await applyBlocklist(await blocklistItem.getValue());
-  });
-
-  // Fires when a page changes its URL WITHOUT a new request (history.pushState),
+// Fires when a page changes its URL WITHOUT a new request (history.pushState),
   // e.g. clicking "Shorts" inside YouTube. DNR never sees this, so we check it ourselves.
   browser.webNavigation.onHistoryStateUpdated.addListener(
       async (details) => {
