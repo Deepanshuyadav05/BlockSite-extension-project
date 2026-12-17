@@ -177,3 +177,16 @@ export function matchesTarget(url: string, target: BlockTarget): boolean {
     return path === target.path || path.startsWith(`${target.path}/`);
 
 }
+
+
+// Two targets are the same entry when both domain and path match.
+// (Moved here from blockerList.ts so the popup can use it too.)
+export function sameTarget(a: BlockTarget, b: BlockTarget): boolean {
+    return a.domain === b.domain && a.path === b.path;
+}
+
+// How a target is shown to the user: { domain: 'youtube.com', path: '/shorts' } → "youtube.com/shorts".
+// One function, so the preview, the list and the messages all show it the same way.
+export function formatTarget(target: BlockTarget): string {
+    return target.domain + target.path;
+}

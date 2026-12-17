@@ -85,16 +85,16 @@ Goal: build the hard Chrome part with **no backend at all**. The list lives in `
 - [ ] `web_accessible_resources`: `blocked.html` for `<all_urls>`
 
 ### 1.4 Background + messaging (`entrypoints/background.ts`)
-- [ ] Typed messages in `extension/lib/messages.ts`: `GET_STATE`, `ADD_SITE {input}`, `DELETE_SITE {domain, lockPassword}`, `SET_LOCK {password}`
-- [ ] The background owns the list, runs `normalizeDomain`, saves, then calls `applyBlocklist`
-- [ ] On `runtime.onInstalled` and `runtime.onStartup`, rebuild the rules from storage (keeps them in step)
-- [ ] Temporary lock password: hash it with PBKDF2 using Web Crypto and store it locally. **This is replaced by the server version in phase 4.**
+- [x] Typed messages in `extension/lib/messages.ts`: `GET_BLOCKLIST`, `ADD_SITE {input}`, `DELETE_SITE {target}`
+- [x] The background owns the list, runs `normalizeSite`, saves, then calls `applyBlocklist`
+- [x] On `runtime.onInstalled` and `runtime.onStartup`, rebuild the rules from storage (keeps them in step)
+- ~~Temporary local lock password (PBKDF2)~~ **Dropped:** the popup never deletes, so deleting happens only on the dashboard, and the lock password is checked by the server (phase 2). `DELETE_SITE` stays for development (console) and for sync later.
 
-### 1.5 UI
-- [ ] **Popup:** a "Block this site" button filled in from the active tab's hostname, a manual input, the list, and a delete button that opens a lock password prompt
+### 1.5 UI (Tailwind v4)
+- [ ] **Popup:** a manual input with a live preview ("Will block: …") and a Block button; a "Block this site: <domain>" button for the active tab (whole domain only, disabled on pages that can't be blocked or are already blocked); **no list in the popup** (the list is shown only on the dashboard; the popup still loads it in the background to show "Already blocked"); a "Manage on website" button that opens the dashboard. **No delete button in the popup.** Buttons are disabled while a request is running.
 - [ ] **Blocked page** (`entrypoints/blocked/`): a calm message and a link to the dashboard
 
-**Done when:** you add `youtube.com` and it redirects (including `m.youtube.com`), the block survives a browser restart, deleting needs the lock password, and a wrong password is refused.
+**Done when:** you add `youtube.com` from the popup and it redirects (including `m.youtube.com`), "Block this site" blocks the current tab's domain, and the block survives a browser restart.
 
 ---
 
@@ -178,7 +178,7 @@ In `frontend/`, reusing your axios `api` client, Zustand store and protected rou
 ### 4.4 Sync (`extension/lib/sync.ts`)
 - [ ] `sync()`: `GET /api/sites` → save to `chrome.storage.local` → `applyBlocklist(domains)`
 - [ ] When it runs: on connect, `onStartup`, `onInstalled`, `chrome.alarms` every 10 minutes, when the popup opens, on `SITES_CHANGED`, and after every change made in the extension
-- [ ] Adding or deleting from the popup now goes through the API. Delete sends the `lockPassword` to the server, and the local PBKDF2 lock from phase 1 is removed.
+- [ ] Adding from the popup now goes through the API. Deleting happens only on the dashboard, where the server checks the `lockPassword`.
 - [ ] If the API can't be reached, keep the last saved list. **Blocking never depends on the network.**
 
 ### 4.5 Popup states

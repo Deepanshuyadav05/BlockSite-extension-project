@@ -1,8 +1,15 @@
 import { defineConfig } from 'wxt';
+// Tailwind's Vite plugin: scans your files for class names and generates only the CSS you use.
+import tailwindcss from '@tailwindcss/vite';
 
 // See https://wxt.dev/api/reference/wxt/interfaces/inlineconfig.html
 export default defineConfig({
   modules: ['@wxt-dev/module-react'],
+  // WXT builds with Vite, and this is how you add Vite plugins.
+  // It's a function (not a plain object) because WXT calls it separately for each build target.
+  vite: () => ({
+    plugins: [tailwindcss()],
+  }),
   manifest: {
     name: 'BlockSite',
     description: 'Block distracting websites',

@@ -1,38 +1,49 @@
-import wxtLogo from '/wxt.svg';
-import { useState } from 'react';
+import { browser } from 'wxt/browser';
+import { DASHBOARD_URL } from '@/lib/config';
+import { AddSiteForm } from './components/AddSiteForm';
+import { CurrentSiteButton } from './components/CurrentSiteButton';
+import { useBlocklist } from './useBlockList';
 
-import reactLogo from '@/assets/react.svg';
-
-import './App.css';
-
-function App() {
-  const [count, setCount] = useState(0);
-
-  return (
-    <>
-      <div>
-          <h1>My Block-site project</h1>
-        <a href="https://wxt.dev" target="_blank">
-          <img src={wxtLogo} className="logo" alt="WXT logo" />
-        </a>
-        <a href="https://react.dev" target="_blank">
-          <img src={reactLogo} className="logo react" alt="React logo" />
-        </a>
-      </div>
-      <h1>WXT + React</h1>
-      <div className="card">
-        <button onClick={() => setCount((count) => count + 1)}>
-          count is {count}
-        </button>
-        <p>
-          Edit <code>src/App.tsx</code> and save to test HMR
-        </p>
-      </div>
-      <p className="read-the-docs">
-        Click on the WXT and React logos to learn more
-      </p>
-    </>
-  );
+// Open the dashboard in a new tab, then close the popup (it doesn't close by itself).
+async function openDashboard() {
+    await browser.tabs.create({ url: DASHBOARD_URL });
+    window.close();
 }
 
-export default App;
+export default function App() {
+    // One hook call: the whole popup shares the same list, pending and notice.
+    const { blocklist, pending, notice, addSite } = useBlocklist();
+
+    return (
+        // w-[340px]: a fixed width (square brackets = a custom value), so the popup
+        // doesn't change size as the content changes.
+        <main className="w-[340px] space-y-4 bg-white p-4 text-slate-900">
+            <h1 className="text-base font-semibold">Virgin site</h1>
+
+            <AddSiteForm blocklist={blocklist} pending={pending} onAdd={addSite} />
+
+            <CurrentSiteButton blocklist={blocklist} pending={pending} onAdd={addSite} />
+
+            {/* role="status" makes screen readers announce the message when it appears */}
+            {notice && (
+                <p
+                    role="status"
+                    className={`rounded-lg px-3 py-2 text-xs ${
+                        notice.kind === 'success' ? 'bg-emerald-50 text-emerald-700' : 'bg-red-50 text-red-700'
+                    }`}
+                >
+                    {notice.text}
+                </p>
+            )}
+
+            {/* The only way to unblock: the website, where the lock password is checked. */}
+            <button
+                type="button"
+                onClick={() => void openDashboard()}
+                className="w-full rounded-lg px-3 py-2 text-sm text-slate-600 hover:bg-slate-100 hover:text-slate-900"
+            >
+                Manage on website →
+            </button>
+        </main>
+    );
+}
