@@ -110,8 +110,9 @@ Everything goes in your existing Express structure (`modules/<name>/routes|contr
     id: uuid().primaryKey().defaultRandom(),
     userId: uuid("user_id").notNull().references(() => userTable.id, { onDelete: "cascade" }),
     domain: varchar("domain", { length: 253 }).notNull(),
+    path: varchar("path", { length: 512 }).notNull().default(""),  // "" = whole site, "/shorts" = one section
     createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
-  }, (t) => [unique().on(t.userId, t.domain)])
+  }, (t) => [unique().on(t.userId, t.domain, t.path)])
   ```
 - [ ] `npm run db:generate` then `npm run db:migrate`
 
@@ -119,8 +120,8 @@ Everything goes in your existing Express structure (`modules/<name>/routes|contr
 | Method | Route | Body | Notes |
 |---|---|---|---|
 | GET | `/api/sites` | — | the user's list, newest first |
-| POST | `/api/sites` | `{ url }` | normalize on the server (copy `normalizeDomain`); return 409 for a duplicate, 400 for an invalid domain |
-| DELETE | `/api/sites/:id` | `{ lockPassword }` | 403 if no lock is set, 401 for a wrong password; delete only `WHERE id AND user_id` |
+| POST | `/api/sites` | `{ input }` | normalize on the server (same `normalizeSite` as the extension, with its tests); return 409 for a duplicate, 400 for an invalid site |
+| DELETE | `/api/sites` | `{ ids: string[], lockPassword }` | bulk delete, 1–100 ids; the password is checked **once**, then one query deletes `WHERE user_id = me AND id IN (ids)`. All or nothing: a wrong password deletes nothing. 403 with a code (`LOCK_NOT_SET` / `WRONG_LOCK_PASSWORD`), **never 401**: 401 means "access token expired" and makes the client refresh and retry. Returns the deleted ids (other users' ids are silently not matched) |
 
 ### 2.3 Lock module (`modules/lock/`), behind `requireAuth`
 | Method | Route | Body | Notes |
@@ -145,7 +146,7 @@ Everything goes in your existing Express structure (`modules/<name>/routes|contr
 In `frontend/`, reusing your axios `api` client, Zustand store and protected routes.
 
 - [ ] `api/sites-api.ts` and `api/lock-api.ts`
-- [ ] **Dashboard page:** an add form, the blocked list, and a delete button that opens a modal asking for the lock password
+- [ ] **Dashboard page:** an add form (no password needed) and the blocked list. Deleting: **Edit list** → select sites → **Delete N sites** → one modal that lists what will be unblocked and asks for the lock password once → one `DELETE /api/sites` request
 - [ ] **Lock setup:** if `isSet` is false, ask the user to set it before they can delete anything; plus a page to change it
 - [ ] Handle errors: duplicate, invalid domain, wrong password, rate-limited
 - [ ] TanStack Query (optional) for fetching data and updating it after changes
@@ -216,7 +217,7 @@ In `frontend/`, reusing your axios `api` client, Zustand store and protected rou
 - [ ] Blocking still works after a browser restart and with Wi-Fi off
 - [ ] Wrong lock password ×6 → rate-limited
 - [ ] Two dashboard tabs plus the extension open for 20+ minutes → nobody gets logged out unexpectedly
-- [ ] User A can't delete user B's site (try a DELETE with B's site ID)
+- [ ] User A can't delete user B's site (send B's site ID in A's `ids`: nothing is deleted)
 - [ ] Dashboard and API domains can't be blocked
 
 ## v2 ideas (not now)
