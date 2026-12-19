@@ -1,10 +1,12 @@
-import {boolean, pgEnum, pgTable, timestamp, uuid, varchar} from "drizzle-orm/pg-core";
+import {boolean, pgEnum, pgTable, timestamp, uuid, varchar, unique} from "drizzle-orm/pg-core";
 
 export const userTable = pgTable("users", {
     id: uuid().primaryKey().defaultRandom(),
     name: varchar("name", {length: 45}).notNull(),
     email: varchar("email", {length: 322}).notNull().unique(),
     passwordHash: varchar("password_hash", {length: 64}).notNull(),
+    //The lock password that guards deleting blocked sites. It's separate from the account password.
+    lockPasswordHash: varchar("lock_password_hash", {length: 64}),
     isEmailVerified: boolean("is_email_verified").notNull().default(false),
 
     createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
@@ -45,3 +47,38 @@ export const userTokenTable = pgTable("user_tokens", {
     createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull()
 
 })
+
+export const blockedSiteTable = pgTable("blocked_sites", {
+    id: uuid().primaryKey().defaultRandom(),
+    // Whose site this is? Every query filters by this, so one user never sees or deletes another's sites.
+    // cascade: deleting a user deletes their blocked sites too.
+    userId: uuid("user_id").notNull().references(() => userTable.id, {onDelete : "cascade"}),
+    // Already normalized by normalizeSite before it's saved: lowercase, punycode, no "www.".
+    // 253 = the DNS maximum, the same MAX_DOMAIN_LENGTH as in normalizeSite.
+    domain: varchar("domain", {length: 253}).notNull(),
+    //"" = the whole site, "/shorts" = only that section.
+    // NOT NULL DEFAULT "" instead of nullable, because in a unique constraint Postgres treats
+    // two NULLs as different values, so (user, youtube.com, NULL) could be inserted twice.
+    // Two "" values ARE equal, so the duplicate is refused.
+    path: varchar("path", {length: 512}).notNull().default(""),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+}, (t) => [
+    // The third argument of pgTable: table-level rules. `t` gives access to the columns above.
+    //
+    // The same user can't block the exact same domain + path twice.
+    // The DATABASE enforces it, so two requests arriving at the same moment can't both insert:
+    // the second one fails with Postgres error 23505, which we'll turn into a 409 in phase 2.3.
+    //
+    // We give it an explicit name so the error handler can check WHICH constraint failed
+    // (the error contains the constraint name). Without a name, Drizzle makes one up.
+    //
+    // Bonus: this constraint creates an index starting with user_id, which makes
+    // "WHERE user_id = ?" (GET /api/sites) fast. No extra index needed.
+    unique("blocked_sites_user_domain_path_unique").on(t.userId, t.domain, t.path),
+]);
+
+// TypeScript types generated from the table, for the services in phase 2.3:
+//   BlockedSite    = a row as it comes OUT of the database (every column present)
+//   NewBlockedSite = what you put IN on insert (id, path and createdAt are optional because they have defaults)
+export type BlockedSite = typeof blockedSiteTable.$inferSelect;
+export type NewBlockedSite = typeof blockedSiteTable.$inferInsert;

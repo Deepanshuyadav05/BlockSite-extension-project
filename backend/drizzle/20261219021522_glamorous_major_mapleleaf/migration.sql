@@ -1,0 +1,1 @@
+ALTER TABLE "blocked_site" RENAME TO "blocked_sites";

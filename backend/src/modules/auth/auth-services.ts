@@ -41,7 +41,7 @@ export const SignupService = async({ name, email, password }:SignupSchemaType) =
 
     //- passwordHash: _ — pulls the passwordHash field out and names it _ (a throwaway variable name, by convention meaning "I don't need this, I'm just discarding it")
     //...safeUser — the rest operator collects everything else from user (id, name, email, createdAt, updatedAt) into a new object called safeUser
-    const {passwordHash:_, ...safeUserData} = userData;
+    const {passwordHash: _, lockPasswordHash: __, ...safeUserData} = userData;
 
     return safeUserData;
 
@@ -69,7 +69,7 @@ export const EmailVerificationService = async(token:string) => {
     })
 
     if(!updatedUser) throw ApiErrorClass.notFound("User not found");
-    const { passwordHash: _, ...safeUserData } = updatedUser;
+    const { passwordHash: _, lockPasswordHash: __, ...safeUserData } = updatedUser;
     return safeUserData;
 }
 
@@ -98,7 +98,7 @@ export const loginService = async({email, password}:LoginSchemaType) => {
         expiresAt: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000)
     })
 
-    const { passwordHash: _, ...safeUserData } = user
+    const { passwordHash: _, lockPasswordHash: __, ...safeUserData } = user
 
     return {user : safeUserData, accessToken, refreshToken};
 
@@ -140,7 +140,7 @@ export const refreshTokenService = async(token:string) => {
 export const getMeService = async(userId:string) => {
     const [user] = await db.select().from(userTable).where(eq(userTable.id, userId)).limit(1)
     if(!user) throw ApiErrorClass.notFound("User not found");
-    const { passwordHash: _, ...safeUserData } = user
+    const { passwordHash: _, lockPasswordHash: __, ...safeUserData } = user
     return safeUserData;
 }
 
