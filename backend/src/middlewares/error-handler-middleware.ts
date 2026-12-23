@@ -7,6 +7,7 @@ const errorHandlerMiddleware = (err : unknown, _req : Request, res : Response, n
             success: false,
             message: err.message,
             errors: err.errors,
+            code: err.code,
         });
     }
 

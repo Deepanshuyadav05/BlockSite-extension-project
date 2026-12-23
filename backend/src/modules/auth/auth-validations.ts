@@ -6,7 +6,7 @@ const emailSchema = z.string({ error: "Email is required" })
     .pipe(z.email("Invalid email address"))
 
 
-const passwordSchema = z.string({ error: "Password is required" })
+export const passwordSchema = z.string({ error: "Password is required" })
     .min(8, "Password must be at least 8 characters")
     .max(68, "Password must be at most 68 characters")
 

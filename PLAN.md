@@ -116,14 +116,7 @@ Everything goes in your existing Express structure (`modules/<name>/routes|contr
   ```
 - [ ] `npm run db:generate` then `npm run db:migrate`
 
-### 2.2 Sites module (`modules/sites/`), every route behind `requireAuth`
-| Method | Route | Body | Notes |
-|---|---|---|---|
-| GET | `/api/sites` | — | the user's list, newest first |
-| POST | `/api/sites` | `{ input }` | normalize on the server (same `normalizeSite` as the extension, with its tests); return 409 for a duplicate, 400 for an invalid site |
-| DELETE | `/api/sites` | `{ ids: string[], lockPassword }` | bulk delete, 1–100 ids; the password is checked **once**, then one query deletes `WHERE user_id = me AND id IN (ids)`. All or nothing: a wrong password deletes nothing. 403 with a code (`LOCK_NOT_SET` / `WRONG_LOCK_PASSWORD`), **never 401**: 401 means "access token expired" and makes the client refresh and retry. Returns the deleted ids (other users' ids are silently not matched) |
-
-### 2.3 Lock module (`modules/lock/`), behind `requireAuth`
+### 2.2 Lock module (`modules/lock/`), behind `requireAuth` (built first, because deleting sites needs its password check)
 | Method | Route | Body | Notes |
 |---|---|---|---|
 | GET | `/api/lock` | — | `{ isSet: boolean }` |
@@ -132,6 +125,13 @@ Everything goes in your existing Express structure (`modules/<name>/routes|contr
 
 - [ ] `lockLimiter`: 5 failed checks per 15 minutes, **keyed by `req.userId`** (not IP), with `skipSuccessfulRequests: true`
 - [ ] Stretch goal, "forgot lock password": add `lock_reset` to the `user_token_type` enum and send a reset link by email using the forgot-password code you already have
+
+### 2.3 Sites module (`modules/sites/`), every route behind `requireAuth`
+| Method | Route | Body | Notes |
+|---|---|---|---|
+| GET | `/api/sites` | — | the user's list, newest first |
+| POST | `/api/sites` | `{ input }` | normalize on the server (same `normalizeSite` as the extension, with its tests); return 409 for a duplicate, 400 for an invalid site |
+| DELETE | `/api/sites` | `{ ids: string[], lockPassword }` | bulk delete, 1–100 ids; the password is checked **once**, then one query deletes `WHERE user_id = me AND id IN (ids)`. All or nothing: a wrong password deletes nothing. 403 with a code (`LOCK_NOT_SET` / `WRONG_LOCK_PASSWORD`), **never 401**: 401 means "access token expired" and makes the client refresh and retry. Returns the deleted ids (other users' ids are silently not matched) |
 
 ### 2.4 Fix the refresh race in the starter
 - [ ] In `refreshTokenService`, make the revoke conditional and check the result:
