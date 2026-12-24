@@ -69,6 +69,15 @@ describe('normalizeSite: rejects', () => {
   ])('%j', (input) => {
     expect(normalizeSite(input).ok).toBe(false);
   });
+  it('rejects a path longer than 512 characters', () => {
+    // "/" + 512 letters = 513 characters
+    expect(normalizeSite(`youtube.com/${'a'.repeat(512)}`).ok).toBe(false);
+  });
+
+  it('allows a path of exactly 512 characters', () => {
+    // "/" + 511 letters = 512 characters
+    expect(normalizeSite(`youtube.com/${'a'.repeat(511)}`).ok).toBe(true);
+  });
 });
 
 describe('normalizeSite: protected domains', () => {

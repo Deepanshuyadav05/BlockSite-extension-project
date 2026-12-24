@@ -13,6 +13,9 @@ export type NormalizedResult =
 
 //A full domain name can at most be 253 characters. It is a DNS standard
 const MAX_DOMAIN_LENGTH = 253
+// The longest path we store. Matches varchar(512) in the backend's blocked_sites table,
+// so a valid site can never be too long for the database.
+const MAX_PATH_LENGTH = 512;
 
 // One label (a part between dots), following the DNS rules:
 //   ^             start of the label
@@ -127,6 +130,10 @@ export function normalizeSite(input: string, protectedDomains: string[] = []): N
     //   $     at the end
     // Lowercase so "/Shorts" and "/shorts" are one entry and match the same pages.
     const path = url.pathname.replace(/\/+$/, '').toLowerCase();
+    // Too long to store. (new URL percent-encodes special characters, so this is the stored length.)
+    if (path.length > MAX_PATH_LENGTH) {
+        return { ok: false, error: 'That address is too long.' };
+    }
 
     // In DNR filters, * means "anything", ^ means "a separator", and | is an anchor.
     // If they appeared in a path, the DNR rule would mean something other than what the user typed.

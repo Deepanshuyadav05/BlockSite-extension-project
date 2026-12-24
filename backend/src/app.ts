@@ -6,6 +6,7 @@ import cookieParser from "cookie-parser";
 import cors from "cors";
 import {globalLimiter} from "./middlewares/rate-limit-middleware.js";
 import lockRoutes from "./modules/lock/lock-routes.js";
+import sitesRoutes from "./modules/sites/sites-routes.js";
 
 const app = express()
 
@@ -29,6 +30,7 @@ app.use(cors({
 app.use('/api', globalLimiter)
 app.use('/api/auth', authRoutes)
 app.use('/api/lock', lockRoutes)
+app.use('/api/sites', sitesRoutes)
 
 
 // It does not fire when a controller throws an error. If the login controller throws ApiErrorClass.unauthorized(), Express skips all normal middleware, including the catch-all, and goes straight to errorMiddleware.
