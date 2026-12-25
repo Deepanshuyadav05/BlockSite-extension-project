@@ -133,9 +133,8 @@ Everything goes in your existing Express structure (`modules/<name>/routes|contr
 | POST | `/api/sites` | `{ input }` | normalize on the server (same `normalizeSite` as the extension, with its tests); return 409 for a duplicate, 400 for an invalid site |
 | DELETE | `/api/sites` | `{ ids: string[], lockPassword }` | bulk delete, 1–100 ids; the password is checked **once**, then one query deletes `WHERE user_id = me AND id IN (ids)`. All or nothing: a wrong password deletes nothing. 403 with a code (`LOCK_NOT_SET` / `WRONG_LOCK_PASSWORD`), **never 401**: 401 means "access token expired" and makes the client refresh and retry. Returns the deleted ids (other users' ids are silently not matched) |
 
-### 2.4 Fix the refresh race in the starter
-- [ ] In `refreshTokenService`, make the revoke conditional and check the result:
-  `UPDATE refresh_tokens SET revoked_at = now() WHERE id = ? AND revoked_at IS NULL RETURNING id`. If it returns no rows, treat it as reuse.
+### 2.4 Fix the refresh race in the starter: **DEFERRED to Phase 5**
+Skipped for v1. The frontend's shared `refreshPromise` already stops the race within one tab, so it can only happen with two tabs refreshing at the same moment, and the attack window is milliseconds. Moved to Phase 5 (see "Refresh race" there).
 
 **Done when:** you can run every endpoint from Postman or curl, and a wrong lock password gets rate-limited.
 
@@ -192,6 +191,7 @@ In `frontend/`, reusing your axios `api` client, Zustand store and protected rou
 ## Phase 5: Polish, deploy, publish (≈3–5 days, plus store review)
 
 - [ ] Edge cases: blocking a site the user currently has open, a list with zero sites, very long domain names, internationalized domains (`new URL` converts them to punycode), double-clicking Add
+- [ ] **Refresh race (deferred from 2.4):** in `refreshTokenService`, make the revoke conditional: `UPDATE refresh_tokens SET revoked_at = now() WHERE id = ? AND revoked_at IS NULL RETURNING id`. No rows means you lost the race: return a plain 401 and don't issue a new token. Add a grace period: a token revoked under ~30 s ago gets a plain 401, an older one triggers reuse detection (revoke all sessions). Check the Phase 4 extension refresh flow first, since it may make the race more likely.
 - [ ] Incognito: explain on the blocked page and in the popup that the user has to allow the extension in incognito
 - [ ] Deploy: Postgres on Neon or Supabase, backend on Render or Railway, dashboard on Vercel. Set `CLIENT_URL`, the production cookie settings (already `sameSite: none` + `secure`), and the extension ID in production `.env`
 - [ ] Replace localhost in `host_permissions` and `externally_connectable` with production URLs (use WXT's mode-based config)
