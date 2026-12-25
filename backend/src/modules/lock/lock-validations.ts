@@ -10,7 +10,7 @@ export const lockPasswordField = z.string({ error: "Lock password is required" }
     .max(68, "Lock password is too long");
 
 // POST /api/lock
-export const setLockSchema = z.object({
+export const setLockSchema = z.strictObject({
     password: passwordSchema,
 });
 
@@ -21,3 +21,9 @@ export const changeLockSchema = z.object({
 });
 
 export type ChangeLockSchemaType = z.infer<typeof changeLockSchema>;
+
+// DELETE /api/lock (turn protection off)
+// lockPasswordField, not passwordSchema: we're CHECKING an existing password, not creating one.
+export const removeLockSchema = z.strictObject({
+    password: lockPasswordField,
+})

@@ -136,6 +136,16 @@ Everything goes in your existing Express structure (`modules/<name>/routes|contr
 ### 2.4 Fix the refresh race in the starter: **DEFERRED to Phase 5**
 Skipped for v1. The frontend's shared `refreshPromise` already stops the race within one tab, so it can only happen with two tabs refreshing at the same moment, and the attack window is milliseconds. Moved to Phase 5 (see "Refresh race" there).
 
+### 2.5 Lock on/off
+`lock_password_hash IS NULL` = protection off, a hash = on. No schema change.
+| Method | Route | Body | Notes |
+|---|---|---|---|
+| DELETE | `/api/lock` | `{ password }` | turn protection off; needs the current lock password + `lockLimiter`. Conditional update (`WHERE lock_password_hash = <verified hash>`), 409 if the lock changed in between |
+| DELETE | `/api/sites` | `{ ids, lockPassword? }` | `lockPassword` is now optional: lock off → delete without a password; lock on → missing = 403 `LOCK_REQUIRED`, wrong = 403 `WRONG_LOCK_PASSWORD`. The **server** decides from the DB, never the client |
+
+- [ ] Lock schemas switched to `z.strictObject`
+- [ ] Test: off → delete without password ✅; on → no password 403 `LOCK_REQUIRED`; turn off with wrong password 403; 6 wrong tries across endpoints → 429
+
 **Done when:** you can run every endpoint from Postman or curl, and a wrong lock password gets rate-limited.
 
 ---
@@ -145,10 +155,11 @@ Skipped for v1. The frontend's shared `refreshPromise` already stops the race wi
 In `frontend/`, reusing your axios `api` client, Zustand store and protected routes.
 
 - [ ] `api/sites-api.ts` and `api/lock-api.ts`
-- [ ] **Dashboard page:** an add form (no password needed) and the blocked list. Deleting: **Edit list** → select sites → **Delete N sites** → one modal that lists what will be unblocked and asks for the lock password once → one `DELETE /api/sites` request
-- [ ] **Lock setup:** if `isSet` is false, ask the user to set it before they can delete anything; plus a page to change it
+- [ ] **Dashboard page:** an add form (no password needed) and the blocked list. Deleting: a checkbox on every site (+ "Select all") → **Unblock N selected sites** (shown only when something is checked) → one modal that lists what will be unblocked and asks for the lock password once (only if protection is on) → one `DELETE /api/sites` request
+- [ ] **Lock password page** (sidebar): a "Turn on lock password protection" checkbox. Turning on → password + confirm password (no email field). When it's on → "Change lock password". Unchecking → modal asking for the lock password → `DELETE /api/lock`
+- [ ] Copy `domain.ts` into the frontend for the live preview (3rd copy: keep extension, backend and frontend identical)
 - [ ] Handle errors: duplicate, invalid domain, wrong password, rate-limited
-- [ ] TanStack Query (optional) for fetching data and updating it after changes
+- [ ] TanStack Query for fetching data and updating it after changes
 
 **Done when:** you can manage the full list from the browser.
 
