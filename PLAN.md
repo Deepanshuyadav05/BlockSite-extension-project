@@ -5,6 +5,7 @@
 - A logged-in user adds a website from the **extension popup** or the **web dashboard**.
 - Chrome blocks that site and sends the user to a "blocked" page.
 - Removing a site needs a **lock password**. The user sets it, it's separate from the account password, and the **server** checks it.
+- **Free** users can block up to 3 sites. **Pro** (a Razorpay subscription) raises the limit to 1,000.
 - Not in v1: focus mode, timers, schedules, stats. Those come in v2.
 
 ## Main decisions
@@ -165,6 +166,38 @@ In `frontend/`, reusing your axios `api` client, Zustand store and protected rou
 
 ---
 
+## Phase 3.5: Pro subscription with Razorpay (≈5–7 days, test mode)
+
+Built right after the dashboard, backend + frontend together, so a payment can be tested end to end. Everything runs in Razorpay **test mode** (no KYC needed). Going live happens in Phase 5, because KYC needs the deployed site with terms, privacy and refund pages.
+
+**What Pro gets in v1:** free users can block **3 sites**, Pro users up to **1,000** (the existing `MAX_SITES_PER_USER`). Blocking and the lock password stay free.
+
+### 3.5.1 Decisions to settle before coding
+- [x] Billing periods: **monthly and yearly** → two Razorpay **Plans**, created in the Razorpay dashboard. The plan ids go in `.env`, so the price can change without code changes
+- [x] Test prices: **$1 / month** and **$10 / year**. The real price is decided before the live Plans are created in Phase 5. Check in 3.5 whether the Razorpay account can create USD Plans (needs international payments enabled); if not, use INR equivalents for testing
+- [x] **Downgrade rule:** when Pro ends, every site already blocked **stays blocked** (e.g. 10 sites stay 10). The user can't add new ones while they're at or over the free limit of 3. A blocker never unblocks sites by itself.
+- [x] Cancel = "cancel at the end of the period" (the user keeps Pro until the date they paid for)
+
+### 3.5.2 Backend (`modules/billing/`)
+- [ ] Schema: a `subscriptions` table (`user_id`, `razorpay_subscription_id` unique, `plan_id`, `status`, `current_period_end`, timestamps) + a processed-webhook-events table (event id unique) for idempotency
+- [ ] `getSiteLimit(userId)` → 3 or 1,000. Pro = status `active`, or cancelled but `current_period_end` is still in the future. `addSiteService` uses it instead of the constant (the `SITE_LIMIT_REACHED` code already exists)
+- [ ] `POST /api/billing/subscription`: creates a Razorpay subscription, returns `subscription_id` + the public key id for Checkout
+- [ ] `POST /api/billing/verify`: checks the Checkout signature (HMAC-SHA256 with the key secret) for instant feedback only
+- [ ] `POST /api/billing/webhook`: **the source of truth**. Raw body (mounted before `express.json()`), verify `X-Razorpay-Signature` with the webhook secret, skip already-processed event ids, update `status` / `current_period_end` (`subscription.activated`, `.charged`, `.pending`, `.halted`, `.cancelled`, `.completed`)
+- [ ] `GET /api/billing`: plan, status, renewal date, sites used / limit
+- [ ] `POST /api/billing/cancel`: cancel at the end of the cycle
+- [ ] Locally, webhooks need a tunnel (ngrok or cloudflared) to reach `localhost:3000`
+- [ ] Secrets (`RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET`, `RAZORPAY_WEBHOOK_SECRET`) only in `.env`, never in the frontend except the public key id
+
+### 3.5.3 Dashboard
+- [ ] "3 / 3 sites used · Upgrade to Pro" when `SITE_LIMIT_REACHED` comes back
+- [ ] A **Billing** sidebar item: current plan, renewal date, Upgrade (opens Razorpay Checkout), Cancel
+- [ ] After Checkout: call `/verify`, then refetch billing status (the webhook may arrive a few seconds later)
+
+**Done when:** in test mode, a free user hits the 3-site limit, subscribes with a test card/UPI, can add a 4th site, cancels, and keeps Pro until the period end. Replaying the same webhook twice changes nothing.
+
+---
+
 ## Phase 4: Connect the extension and sync (≈4–6 days, the hardest phase)
 
 ### 4.1 Backend: extension session endpoints (`modules/auth/`)
@@ -206,6 +239,7 @@ In `frontend/`, reusing your axios `api` client, Zustand store and protected rou
 - [ ] Incognito: explain on the blocked page and in the popup that the user has to allow the extension in incognito
 - [ ] Deploy: Postgres on Neon or Supabase, backend on Render or Railway, dashboard on Vercel. Set `CLIENT_URL`, the production cookie settings (already `sameSite: none` + `secure`), and the extension ID in production `.env`
 - [ ] Replace localhost in `host_permissions` and `externally_connectable` with production URLs (use WXT's mode-based config)
+- [ ] Razorpay live mode: complete KYC (needs the deployed site with terms, privacy and refund/cancellation pages), recreate the Plans in live mode, set the live keys and the production webhook URL
 - [ ] Chrome Web Store: $5 developer account, **privacy policy page** (you store email addresses and browsing domains), a justification for each permission (`<all_urls>` will get a closer look, so explain the redirect), screenshots and icons. Review takes from a few days to a couple of weeks.
 
 ---
@@ -218,9 +252,10 @@ In `frontend/`, reusing your axios `api` client, Zustand store and protected rou
 | 1 Extension, local | 4–6 days |
 | 2 Backend | 4–5 days |
 | 3 Dashboard | 3–4 days |
+| 3.5 Pro subscription (test mode) | 5–7 days |
 | 4 Connect + sync | 4–6 days |
-| 5 Polish + publish | 3–5 days |
-| **Total** | **≈ 3–4 weeks** (+ store review) |
+| 5 Polish + publish (+ Razorpay KYC and live mode) | 4–6 days |
+| **Total** | **≈ 4–5 weeks** (+ store review and KYC) |
 
 ## Testing checklist (do it by hand before each phase is marked done)
 
