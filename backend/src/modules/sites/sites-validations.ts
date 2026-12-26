@@ -20,7 +20,7 @@ export const deleteSitesSchema = z.strictObject({
         .min(1, "Select at least one site")
         .max(100, "You can delete at most 100 sites at once"),
     // The same field as PATCH /api/lock, so both routes validate the password the same way.
-    lockPassword: lockPasswordField,
+    lockPassword: lockPasswordField.optional(),
 });
 
 export type DeleteSitesSchemaType = z.infer<typeof deleteSitesSchema>;

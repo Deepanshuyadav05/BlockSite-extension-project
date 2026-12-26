@@ -15,7 +15,7 @@ export const setLockSchema = z.strictObject({
 });
 
 // PATCH /api/lock
-export const changeLockSchema = z.object({
+export const changeLockSchema = z.strictObject({
     currentPassword: lockPasswordField,
     newPassword: passwordSchema,
 });

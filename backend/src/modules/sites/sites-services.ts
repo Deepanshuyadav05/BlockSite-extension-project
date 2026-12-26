@@ -2,7 +2,7 @@ import {and, count, desc, eq, inArray} from "drizzle-orm";
 import {db} from "../../db/index.js";
 import {blockedSiteTable} from "../../db/schema.js";
 import ApiErrorClass from "../../utils/api-error-class.js";
-import {verifyLockPassword} from "../lock/lock-services.js";
+import {checkLockIfSet} from "../lock/lock-services.js";
 import {normalizeSite} from "./sites-domain.js";
 import type {DeleteSitesSchemaType} from "./sites-validations.js";
 
@@ -79,10 +79,10 @@ export const addSiteService = async (userId: string, input: string) => {
 
 
 // DELETE: check the lock password once, then delete every selected site in one query.
-    export const deleteSitesService = async (userId: string, {ids, lockPassword}: DeleteSitesSchemaType) => {
-    // Throws 403 (LOCK_NOT_SET / WRONG_LOCK_PASSWORD) if it fails, so the delete below never runs.
-    // That's what makes it all or nothing.
-    await verifyLockPassword(userId, lockPassword);
+export const deleteSitesService = async (userId: string, {ids, lockPassword}: DeleteSitesSchemaType) => {
+        // Lock off → passes straight through. Lock on → 403 LOCK_REQUIRED / WRONG_LOCK_PASSWORD,
+        // so the delete below never runs. Still all or nothing
+    await checkLockIfSet(userId, lockPassword);
 
     // DELETE ... WHERE user_id = me AND id IN (ids) RETURNING id
     //   - user_id = me is the OWNERSHIP check: another user's id simply doesn't match.

@@ -22,3 +22,10 @@ export const changeLockController = async (req: Request, res: Response) => {
     await lock_service.changeLockService(req.userId, req.body);
     return ApiResponseClass.ok(res, "Lock password changed successfully");
 };
+export const removeLockController = async (req: Request, res: Response) => {
+    if (!req.userId) throw ApiErrorClass.unauthorized();
+    await lock_service.removeLockService(req.userId, req.body.password);
+    // Return the new state (like setLockController) so the dashboard can update its
+    // checkbox without fetching the status again.
+    return ApiResponseClass.ok(res, "Lock password protection turned off", {isSet: false});
+};
