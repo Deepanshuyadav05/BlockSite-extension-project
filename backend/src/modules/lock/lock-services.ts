@@ -70,18 +70,47 @@ export const verifyLockPassword = async (userId: string, password: string) => {
     return lockHash;
 };
 
+
+// RELAXED check: used when deleting sites.
+//   lock off → nothing to check, return (deleting is allowed)
+//   lock on  → the password is required and must be correct
+// `password?` is optional because the dashboard won't send one when the lock is off.
+// The SERVER reads the lock state from the DB. The client never decides whether a password is needed.
+export const checkLockIfSet = async (userId: string, password?: string) => {
+    const lockHash = await getLockHash(userId);
+    if (lockHash === null) return;                       // protection off → allowed
+
+    // The dashboard thought the lock was off (stale page, or another tab turned it on)
+    // and didn't send a password. The code lets it open the password modal.
+    if (password === undefined) {
+        throw ApiErrorClass.forbidden("Enter your lock password", "LOCK_REQUIRED");
+    }
+
+    await assertLockMatches(password, lockHash);
+};
+
 // PATCH: change the lock. The current password must be correct.
 export const changeLockService = async (userId: string, {currentPassword, newPassword}: ChangeLockSchemaType) => {
     // Throws if it's wrong, so the lines below never run.
-    const verifiedHash = await verifyLockPassword(userId, currentPassword);
-    const lockPasswordHash = await hashPassword(newPassword);
+    await verifyLockPassword(userId, currentPassword);
 
-    // "Replace it only if it's STILL the hash I just checked." If another request changed or
-    // turned off the lock in between, nothing matches and we don't overwrite their change.
+    const lockPasswordHash = await hashPassword(newPassword);
+    await db.update(userTable).set({lockPasswordHash}).where(eq(userTable.id, userId));
+}
+
+// DELETE: turn protection off. Exactly as hard as deleting a site: correct password + rate limit.
+export const removeLockService = async (userId: string, password: string) => {
+    // Throws LOCK_NOT_SET / WRONG_LOCK_PASSWORD, so the update below never runs on failure.
+    const verifiedHash = await verifyLockPassword(userId, password);
+
+    // Set to NULL only if the hash is STILL the one we just verified.
+    // If a "change password" landed during our ~250 ms bcrypt check, nothing matches,
+    // and we don't silently wipe out the password the user just set.
     const [updated] = await db.update(userTable)
-        .set({lockPasswordHash})
+        .set({lockPasswordHash: null})                   // NULL = protection off
         .where(and(eq(userTable.id, userId), eq(userTable.lockPasswordHash, verifiedHash)))
         .returning({id: userTable.id});
 
+    // No row = the hash changed in between. 409 = "the state changed, try again".
     if (!updated) throw ApiErrorClass.conflict("Your lock password was just changed. Please try again.");
-}
+};
