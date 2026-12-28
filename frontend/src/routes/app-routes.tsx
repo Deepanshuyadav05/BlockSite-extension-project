@@ -8,6 +8,8 @@ import ForgotPassword from "../pages/forgot-password.tsx";
 import RootLayout from "../components/root-layout.tsx";
 import ProtectedRoute from "./protected-routes.tsx";
 import GuestRoute from "./guest-routes.tsx";
+import AppLayout from "../components/app-layout.tsx";
+import LockPage from "../pages/lock.tsx";
 
 const router = createBrowserRouter(
     createRoutesFromElements(
@@ -15,7 +17,12 @@ const router = createBrowserRouter(
 
             {/*Protected routes*/}
             <Route element={<ProtectedRoute />}>
-                <Route path="/dashboard" element={<Dashboard/>}  />
+                {/* Layout route: no path, just the shared frame. Its children render in its <Outlet/>.
+                      Order: ProtectedRoute checks login first, THEN the layout is drawn. */}
+                <Route element={<AppLayout/>}>
+                    <Route path="/dashboard" element={<Dashboard/>}  />
+                    <Route path="/dashboard/lock" element={<LockPage/>}  />
+                </Route>
             </Route>
 
             {/*Guest routes*/}
