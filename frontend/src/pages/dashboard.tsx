@@ -1,20 +1,19 @@
 import {useState} from "react";
-import type {BlockedSite} from "../types/site.ts";
+import {useQuery} from "@tanstack/react-query";
+import {getSites} from "../api/sites-api.ts";
 
-// TEMPORARY fake data, so we can build the list before the backend is connected.
-// Replaced by the real GET /api/sites in the next step.
-const FAKE_SITES: BlockedSite[] = [
-    {id: "1", domain: "youtube.com", path: "/shorts", createdAt: "2026-12-24T10:00:00Z"},
-    {id: "2", domain: "instagram.com", path: "", createdAt: "2026-12-20T10:00:00Z"},
-    {id: "3", domain: "reddit.com", path: "", createdAt: "2026-12-18T10:00:00Z"},
-];
 
 function Dashboard() {
     // CLIENT state: lives only in this page.
     const [input, setInput] = useState("");                               // the text box (controlled input)
     const [selected, setSelected] = useState<Set<string>>(new Set());    // ids of the ticked sites
 
-    const sites = FAKE_SITES;
+    // SERVER state: TanStack fetches, caches, retries and refetches it.
+    const sitesQuery = useQuery({queryKey: ["sites"], queryFn: getSites});
+
+    // data is undefined until the first response arrives. `?? []` gives the rest of the
+    // code an array to work with, so toggleAll / allSelected don't need any changes.
+    const sites = sitesQuery.data ?? [];
 
     // DERIVED: calculated on every render, never stored, so it can't disagree with `selected`.
     // sites.length > 0: with an empty list, 0 === 0 would wrongly count as "all selected".
@@ -39,7 +38,7 @@ function Dashboard() {
             //   });
             //   // The checkbox doesn't tick, even though the Set now contains the id.
             //
-            //   ✅ right                                                                                                                                                                                                                                      // ✅ right
+            //   ✅ right
             //   const next = new Set(prev);   // a NEW object with the same contents
             //   next.add(id);
             //   return next;                  // React: "new object → something changed" → re-render
@@ -81,10 +80,22 @@ function Dashboard() {
         </form>
 
         {/* THE LIST */}
-        {sites.length === 0 ? (
+        {/* THE LIST: 4 states, checked in this order */}
+        {sitesQuery.isPending ? (
+            // 1. First load, no data yet
+            <p>Loading your sites…</p>
+        ) : sitesQuery.isError ? (
+            // 2. Failed, even after the retries. refetch() tries again.
+            <div>
+                <p>Couldn't load your sites.</p>
+                <button onClick={() => sitesQuery.refetch()}>Try again</button>
+            </div>
+        ) : sites.length === 0 ? (
+            // 3. Loaded, but empty
             // Empty state instead of a blank area
             <p>No sites blocked yet. Add one above.</p>
         ) : (
+            // 4. Loaded, with sites: EXACTLY the same <div> as before (count, Select all, <ul>, Unblock button)
             <div>
                 <p>
                     {/*// this line builds the text "3 sites blocked"*/}
