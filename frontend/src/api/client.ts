@@ -1,5 +1,6 @@
 import axios from "axios";
 import {useAuthStore} from "../store/auth-store.ts";
+import {queryClient} from "../lib/query-client.ts";
 
 export const api = axios.create({
     baseURL: import.meta.env.VITE_API_URL,   // http://localhost:3000/api
@@ -79,6 +80,7 @@ api.interceptors.response.use(
             return api(request);          // send the same request again
         } catch (refreshError) {
             useAuthStore.getState().clearAuth();   // refresh failed → log the user out
+            queryClient.clear();                       // ← add: same reason as on logout
             return Promise.reject(refreshError);
         }
 
