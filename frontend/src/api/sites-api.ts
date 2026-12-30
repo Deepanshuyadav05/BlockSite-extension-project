@@ -10,3 +10,9 @@ export const getSites = async (): Promise<BlockedSite[]> => {
     // Components get just the array and never deal with res.data.data.
     return res.data.data;
 };
+
+// POST /api/sites → the new row. We send the raw text; the SERVER normalizes it.
+export const addSite = async (input: string): Promise<BlockedSite> => {
+    const res = await api.post<ApiResponse<BlockedSite>>("/sites", {input});
+    return res.data.data;
+};

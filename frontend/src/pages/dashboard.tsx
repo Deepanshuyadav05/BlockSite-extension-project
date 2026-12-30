@@ -1,6 +1,9 @@
 import {useState} from "react";
-import {useQuery} from "@tanstack/react-query";
-import {getSites} from "../api/sites-api.ts";
+import {useMutation, useQuery, useQueryClient} from "@tanstack/react-query";
+import {addSite, getSites} from "../api/sites-api.ts";
+import {toast} from "sonner";
+import {formatTarget, normalizeSite, sameTarget} from "../lib/domain.ts";
+import {getApiError} from "../api/api-error.ts";
 
 
 function Dashboard() {
@@ -14,6 +17,34 @@ function Dashboard() {
     // data is undefined until the first response arrives. `?? []` gives the rest of the
     // code an array to work with, so toggleAll / allSelected don't need any changes.
     const sites = sitesQuery.data ?? [];
+
+    // The cache, so we can tell it "the sites list is out of date".
+    const queryClient = useQueryClient();
+
+    const addSiteMutation = useMutation({
+        mutationFn: addSite,             // mutate(input) → addSite(input)
+        // `site` = what addSite returned: the new row, already normalized by the server.
+        onSuccess: (site) => {
+            toast.success(`Blocked ${formatTarget(site)}`);
+            setInput("");                // clear the box only when it worked
+            // Mark ["sites"] stale → TanStack refetches it now → the new site appears.
+            queryClient.invalidateQueries({queryKey: ["sites"]});
+        },
+        // No onError: we show addSiteMutation.error under the input instead (see the JSX).
+    });
+
+    // LIVE PREVIEW, derived from the input on every render (never stored).
+    // null when the box is empty, so we show nothing rather than "Please enter a website."
+    // [] = no protected domains here; the server has the real list.
+    const preview = input.trim() === "" ? null : normalizeSite(input, []);
+
+    // Is the previewed site already in the list? sameTarget compares domain + path.
+    // BlockedSite has domain and path, so it fits sameTarget's BlockTarget type.
+    const alreadyBlocked = preview?.ok === true && sites.some((site) => sameTarget(site, preview.target));
+
+    // The button is usable only for a valid, new site, and not while a request is running
+    // (isPending also stops double-clicks from sending it twice).
+    const canAdd = preview?.ok === true && !alreadyBlocked && !addSiteMutation.isPending;
 
     // DERIVED: calculated on every render, never stored, so it can't disagree with `selected`.
     // sites.length > 0: with an empty list, 0 === 0 would wrongly count as "all selected".
@@ -51,10 +82,9 @@ function Dashboard() {
         setSelected(allSelected ? new Set() : new Set(sites.map((site) => site.id)));
     };
 
-    // TEMPORARY: only logs for now. Becomes POST /api/sites later.
     const handleAdd = () => {
-        console.log("add:", input);
-        setInput("");
+        if (!canAdd) return;             // Enter key bypasses the disabled button, so check here too
+        addSiteMutation.mutate(input);   // send the raw text; the server normalizes it again
     };
 
     // TEMPORARY: only logs. Becomes "open the unblock modal" later.
@@ -72,12 +102,27 @@ function Dashboard() {
         <form onSubmit={(e) => { e.preventDefault(); handleAdd(); }}>
             <input
                 value={input}
-                onChange={(e) => setInput(e.target.value)}
+                onChange={(e) => {
+                    setInput(e.target.value)
+                    // Typing again clears the old server error ("already blocked" etc.).
+                    // reset() puts the mutation back to its initial state.
+                    if (addSiteMutation.isError) addSiteMutation.reset();
+                }}
                 placeholder="youtube.com or youtube.com/shorts"
             />
             {/* Disabled when the box is empty or only spaces */}
-            <button type="submit" disabled={input.trim() === ""}>Block site</button>
+            <button type="submit" disabled={!canAdd}>
+                {addSiteMutation.isPending ? "Blocking…" : "Block site"}
+            </button>
         </form>
+
+        {/* What the user will get, before sending. Only one of these lines shows at a time. */}
+        {preview && !preview.ok && <p>{preview.error}</p>}
+        {preview?.ok && alreadyBlocked && <p>{formatTarget(preview.target)} is already blocked.</p>}
+        {preview?.ok && !alreadyBlocked && <p>Will block: {formatTarget(preview.target)}</p>}
+
+        {/* The SERVER's answer, if it refused (e.g. another tab added it first: 409). */}
+        {addSiteMutation.isError && <p>{getApiError(addSiteMutation.error).message}</p>}
 
         {/* THE LIST */}
         {/* THE LIST: 4 states, checked in this order */}
