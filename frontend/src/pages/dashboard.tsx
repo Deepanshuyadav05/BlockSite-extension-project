@@ -4,6 +4,9 @@ import {addSite, getSites} from "../api/sites-api.ts";
 import {toast} from "sonner";
 import {formatTarget, normalizeSite, sameTarget} from "../lib/domain.ts";
 import {getApiError} from "../api/api-error.ts";
+import {Link} from "react-router";
+import {getLockStatus} from "../api/lock-api.ts";
+import UnblockDialog from "../components/unblock-dialog.tsx";
 
 
 function Dashboard() {
@@ -17,6 +20,8 @@ function Dashboard() {
     // data is undefined until the first response arrives. `?? []` gives the rest of the
     // code an array to work with, so toggleAll / allSelected don't need any changes.
     const sites = sitesQuery.data ?? [];
+
+    const [isUnblockOpen, setIsUnblockOpen] = useState(false);     // is the modal showing
 
     // The cache, so we can tell it "the sites list is out of date".
     const queryClient = useQueryClient();
@@ -45,6 +50,12 @@ function Dashboard() {
     // The button is usable only for a valid, new site, and not while a request is running
     // (isPending also stops double-clicks from sending it twice).
     const canAdd = preview?.ok === true && !alreadyBlocked && !addSiteMutation.isPending;
+
+    // Same pattern as sites. The Lock page will use the SAME key, so changes there show up here.
+    const lockQuery = useQuery({queryKey: ["lock"], queryFn: getLockStatus});
+
+    // DERIVED: only ticked sites that still exist in the current list (see concept 4).
+    const selectedSites = sites.filter((site) => selected.has(site.id));
 
     // DERIVED: calculated on every render, never stored, so it can't disagree with `selected`.
     // sites.length > 0: with an empty list, 0 === 0 would wrongly count as "all selected".
@@ -87,15 +98,20 @@ function Dashboard() {
         addSiteMutation.mutate(input);   // send the raw text; the server normalizes it again
     };
 
-    // TEMPORARY: only logs. Becomes "open the unblock modal" later.
-    const handleUnblock = () => {
-        // [...selected] turns the Set into an array, which is what the API will want.
-        console.log("unblock:", [...selected]);
-    };
+    // "open the unblock modal"
+    const handleUnblock = () => setIsUnblockOpen(true);
 
     return (
     <div>
         <h1>Block Site List</h1>
+        {/*a banner when protection is off:*/}
+        {/* Only once we KNOW it's off (data loaded, isSet false). Not while loading. */}
+        {lockQuery.data && !lockQuery.data.isSet && (
+            <p>
+                Lock password protection is off: anyone using this browser can unblock your sites.{" "}
+                <Link to="/dashboard/lock">Turn it on</Link>
+            </p>
+        )}
 
         {/* ADD FORM. onSubmit (not onClick on the button) so pressing Enter works too.
                   preventDefault stops the browser's default "reload the page" on submit. */}
@@ -172,12 +188,25 @@ function Dashboard() {
                 </ul>
 
                 {/* Only shown when something is ticked */}
-                {selected.size > 0 && (
-                    <button onClick={handleUnblock}>
-                        Unblock {selected.size} selected site{selected.size === 1 ? "" : "s"}
+                {selectedSites.length > 0 && (
+                    // Disabled until we know whether the lock is on: the dialog needs that answer.
+                    <button onClick={handleUnblock} disabled={!lockQuery.data}>
+                        Unblock {selectedSites.length} selected site{selectedSites.length === 1 ? "" : "s"}
                     </button>
                 )}
             </div>
+        )}
+        {/* Mounted only while open. lockQuery.data is checked so TS knows it exists. */}
+        {isUnblockOpen && lockQuery.data && (
+            <UnblockDialog
+                sites={selectedSites}
+                lockOn={lockQuery.data.isSet}
+                onClose={() => setIsUnblockOpen(false)}
+                onUnblocked={() => {
+                    setSelected(new Set());     // clear the ticks
+                    setIsUnblockOpen(false);    // unmount the dialog
+                }}
+            />
         )}
     </div>
 );
