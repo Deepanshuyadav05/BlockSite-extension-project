@@ -5,3 +5,8 @@ export type BlockedSite = {
     path: string;
     createdAt: string;    // a string, not a Date: JSON has no Date type (same as user.ts)
 };
+
+// GET /api/lock
+export type LockStatus = {
+    isSet: boolean;       // true = protection on
+};
