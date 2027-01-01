@@ -1,6 +1,8 @@
 import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
 import './index.css'
+// DEMO THEME: delete this line (and src/demo-theme.css) to remove all styling.
+import './demo-theme.css'
 import { Toaster } from 'sonner'
 import {RouterProvider} from "react-router";
 import router from "./routes/app-routes.tsx";
