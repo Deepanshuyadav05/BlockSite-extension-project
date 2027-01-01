@@ -34,3 +34,5 @@ export const resetPasswordSchema = z.object({
     password: passwordSchema,
 })
 export type ResetPasswordFormValues = z.infer<typeof resetPasswordSchema>
+
+export const lockPasswordSchema = z.string()
