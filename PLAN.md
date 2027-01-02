@@ -134,8 +134,8 @@ Everything goes in your existing Express structure (`modules/<name>/routes|contr
 | POST | `/api/sites` | `{ input }` | normalize on the server (same `normalizeSite` as the extension, with its tests); return 409 for a duplicate, 400 for an invalid site |
 | DELETE | `/api/sites` | `{ ids: string[], lockPassword }` | bulk delete, 1–100 ids; the password is checked **once**, then one query deletes `WHERE user_id = me AND id IN (ids)`. All or nothing: a wrong password deletes nothing. 403 with a code (`LOCK_NOT_SET` / `WRONG_LOCK_PASSWORD`), **never 401**: 401 means "access token expired" and makes the client refresh and retry. Returns the deleted ids (other users' ids are silently not matched) |
 
-### 2.4 Fix the refresh race in the starter: **DEFERRED to Phase 5**
-Skipped for v1. The frontend's shared `refreshPromise` already stops the race within one tab, so it can only happen with two tabs refreshing at the same moment, and the attack window is milliseconds. Moved to Phase 5 (see "Refresh race" there).
+### 2.4 Fix the refresh race in the starter: **DEFERRED to Phase 6**
+Skipped for v1. The frontend's shared `refreshPromise` already stops the race within one tab, so it can only happen with two tabs refreshing at the same moment, and the attack window is milliseconds. Moved to Phase 6 (see "Refresh race" there).
 
 ### 2.5 Lock on/off
 `lock_password_hash IS NULL` = protection off, a hash = on. No schema change.
@@ -166,19 +166,19 @@ In `frontend/`, reusing your axios `api` client, Zustand store and protected rou
 
 ---
 
-## Phase 3.5: Pro subscription with Razorpay (≈5–7 days, test mode)
+## Phase 4: Pro subscription with Razorpay (≈5–7 days, test mode)
 
-Built right after the dashboard, backend + frontend together, so a payment can be tested end to end. Everything runs in Razorpay **test mode** (no KYC needed). Going live happens in Phase 5, because KYC needs the deployed site with terms, privacy and refund pages.
+Built right after the dashboard, backend + frontend together, so a payment can be tested end to end. Everything runs in Razorpay **test mode** (no KYC needed). Going live happens in Phase 6, because KYC needs the deployed site with terms, privacy and refund pages.
 
 **What Pro gets in v1:** free users can block **3 sites**, Pro users up to **1,000** (the existing `MAX_SITES_PER_USER`). Blocking and the lock password stay free.
 
-### 3.5.1 Decisions to settle before coding
+### 4.1 Decisions to settle before coding
 - [x] Billing periods: **monthly and yearly** → two Razorpay **Plans**, created in the Razorpay dashboard. The plan ids go in `.env`, so the price can change without code changes
-- [x] Test prices: **$1 / month** and **$10 / year**. The real price is decided before the live Plans are created in Phase 5. Check in 3.5 whether the Razorpay account can create USD Plans (needs international payments enabled); if not, use INR equivalents for testing
+- [x] Test prices: **$1 / month** and **$10 / year**. The real price is decided before the live Plans are created in Phase 6. Check in Phase 4 whether the Razorpay account can create USD Plans (needs international payments enabled); if not, use INR equivalents for testing
 - [x] **Downgrade rule:** when Pro ends, every site already blocked **stays blocked** (e.g. 10 sites stay 10). The user can't add new ones while they're at or over the free limit of 3. A blocker never unblocks sites by itself.
 - [x] Cancel = "cancel at the end of the period" (the user keeps Pro until the date they paid for)
 
-### 3.5.2 Backend (`modules/billing/`)
+### 4.2 Backend (`modules/billing/`)
 - [ ] Schema: a `subscriptions` table (`user_id`, `razorpay_subscription_id` unique, `plan_id`, `status`, `current_period_end`, timestamps) + a processed-webhook-events table (event id unique) for idempotency
 - [ ] `getSiteLimit(userId)` → 3 or 1,000. Pro = status `active`, or cancelled but `current_period_end` is still in the future. `addSiteService` uses it instead of the constant (the `SITE_LIMIT_REACHED` code already exists)
 - [ ] `POST /api/billing/subscription`: creates a Razorpay subscription, returns `subscription_id` + the public key id for Checkout
@@ -189,7 +189,7 @@ Built right after the dashboard, backend + frontend together, so a payment can b
 - [ ] Locally, webhooks need a tunnel (ngrok or cloudflared) to reach `localhost:3000`
 - [ ] Secrets (`RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET`, `RAZORPAY_WEBHOOK_SECRET`) only in `.env`, never in the frontend except the public key id
 
-### 3.5.3 Dashboard
+### 4.3 Dashboard
 - [ ] "3 / 3 sites used · Upgrade to Pro" when `SITE_LIMIT_REACHED` comes back
 - [ ] A **Billing** sidebar item: current plan, renewal date, Upgrade (opens Razorpay Checkout), Cancel
 - [ ] After Checkout: call `/verify`, then refetch billing status (the webhook may arrive a few seconds later)
@@ -198,44 +198,44 @@ Built right after the dashboard, backend + frontend together, so a payment can b
 
 ---
 
-## Phase 4: Connect the extension and sync (≈4–6 days, the hardest phase)
+## Phase 5: Connect the extension and sync (≈4–6 days, the hardest phase)
 
-### 4.1 Backend: extension session endpoints (`modules/auth/`)
+### 5.1 Backend: extension session endpoints (`modules/auth/`)
 | Method | Route | Auth | Does |
 |---|---|---|---|
 | POST | `/api/auth/extension/session` | `requireAuth` | inserts a new refresh token row and returns `{ refreshToken }` **in the body** |
 | POST | `/api/auth/extension/refresh` | body `{ refreshToken }` | calls the existing `refreshTokenService` and returns both tokens in the body |
 | POST | `/api/auth/extension/logout` | body `{ refreshToken }` | calls the existing `logoutService` |
 
-### 4.2 Dashboard: "Connect extension" page (`/connect-extension`)
+### 5.2 Dashboard: "Connect extension" page (`/connect-extension`)
 - [ ] `VITE_EXTENSION_ID` in `.env`
 - [ ] Ping the extension: `chrome.runtime.sendMessage(ID, {type:"PING"})`. If there's no response, show "Install the extension".
 - [ ] When the user clicks "Connect", call `/auth/extension/session`, then `sendMessage(ID, {type:"AUTH_CONNECT", refreshToken})`
 - [ ] After every add or delete on the dashboard, send `sendMessage(ID, {type:"SITES_CHANGED"})` so the extension syncs right away
 
-### 4.3 Extension: auth + API client (`extension/lib/api.ts`), runs only in the background
+### 5.3 Extension: auth + API client (`extension/lib/api.ts`), runs only in the background
 - [ ] Manifest: `externally_connectable: { matches: ["http://localhost:5173/*", "https://<your-dashboard>/*"] }`
 - [ ] `runtime.onMessageExternal`: **check `sender.origin`** against the dashboard origin before trusting anything
 - [ ] Storage: refresh token in `chrome.storage.local`, access token in `chrome.storage.session`
 - [ ] `apiFetch()`: adds the Bearer token; on a 401 it refreshes once and retries. A single shared `refreshPromise` makes sure only one refresh runs at a time. If the refresh fails, clear the tokens and switch to "not connected".
 
-### 4.4 Sync (`extension/lib/sync.ts`)
+### 5.4 Sync (`extension/lib/sync.ts`)
 - [ ] `sync()`: `GET /api/sites` → save to `chrome.storage.local` → `applyBlocklist(domains)`
 - [ ] When it runs: on connect, `onStartup`, `onInstalled`, `chrome.alarms` every 10 minutes, when the popup opens, on `SITES_CHANGED`, and after every change made in the extension
 - [ ] Adding from the popup now goes through the API. Deleting happens only on the dashboard, where the server checks the `lockPassword`.
 - [ ] If the API can't be reached, keep the last saved list. **Blocking never depends on the network.**
 
-### 4.5 Popup states
+### 5.5 Popup states
 - [ ] `loading` → `not connected` ("Connect" opens the dashboard's `/connect-extension`) → `connected` (list, add, delete, "last synced at", logout)
 
 **Done when:** a site added on the dashboard is blocked within seconds, a site added in the popup appears on the dashboard, the session survives a browser restart, logging out in the extension doesn't log out the website, and a wrong lock password is refused by the server.
 
 ---
 
-## Phase 5: Polish, deploy, publish (≈3–5 days, plus store review)
+## Phase 6: Polish, deploy, publish (≈3–5 days, plus store review)
 
 - [ ] Edge cases: blocking a site the user currently has open, a list with zero sites, very long domain names, internationalized domains (`new URL` converts them to punycode), double-clicking Add
-- [ ] **Refresh race (deferred from 2.4):** in `refreshTokenService`, make the revoke conditional: `UPDATE refresh_tokens SET revoked_at = now() WHERE id = ? AND revoked_at IS NULL RETURNING id`. No rows means you lost the race: return a plain 401 and don't issue a new token. Add a grace period: a token revoked under ~30 s ago gets a plain 401, an older one triggers reuse detection (revoke all sessions). Check the Phase 4 extension refresh flow first, since it may make the race more likely.
+- [ ] **Refresh race (deferred from 2.4):** in `refreshTokenService`, make the revoke conditional: `UPDATE refresh_tokens SET revoked_at = now() WHERE id = ? AND revoked_at IS NULL RETURNING id`. No rows means you lost the race: return a plain 401 and don't issue a new token. Add a grace period: a token revoked under ~30 s ago gets a plain 401, an older one triggers reuse detection (revoke all sessions). Check the Phase 5 extension refresh flow first, since it may make the race more likely.
 - [ ] Incognito: explain on the blocked page and in the popup that the user has to allow the extension in incognito
 - [ ] Deploy: Postgres on Neon or Supabase, backend on Render or Railway, dashboard on Vercel. Set `CLIENT_URL`, the production cookie settings (already `sameSite: none` + `secure`), and the extension ID in production `.env`
 - [ ] Replace localhost in `host_permissions` and `externally_connectable` with production URLs (use WXT's mode-based config)
@@ -252,9 +252,9 @@ Built right after the dashboard, backend + frontend together, so a payment can b
 | 1 Extension, local | 4–6 days |
 | 2 Backend | 4–5 days |
 | 3 Dashboard | 3–4 days |
-| 3.5 Pro subscription (test mode) | 5–7 days |
-| 4 Connect + sync | 4–6 days |
-| 5 Polish + publish (+ Razorpay KYC and live mode) | 4–6 days |
+| 4 Pro subscription (test mode) | 5–7 days |
+| 5 Connect + sync | 4–6 days |
+| 6 Polish + publish (+ Razorpay KYC and live mode) | 4–6 days |
 | **Total** | **≈ 4–5 weeks** (+ store review and KYC) |
 
 ## Testing checklist (do it by hand before each phase is marked done)
